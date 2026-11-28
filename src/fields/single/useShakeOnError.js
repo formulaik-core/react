@@ -25,7 +25,7 @@ const prefersReducedMotion = () =>
 // Shakes the field's element briefly, sideways, with the Web Animations API (no dependency).
 // Does nothing where that API is missing (server rendering, native), when the user asked for
 // reduced motion, or while a shake is already playing.
-const useShakeOnError = ({ elementRef, error, isTouched, submitCount, isSubmitting, isEnabled }) => {
+const useShakeOnError = ({ elementRef, error, submitCount, isSubmitting, isEnabled }) => {
   const previousErrorRef = useRef(error)
   const previousSubmitCountRef = useRef(submitCount)
   const animationRef = useRef(null)
@@ -44,9 +44,9 @@ const useShakeOnError = ({ elementRef, error, isTouched, submitCount, isSubmitti
       isSubmitAttemptPendingRef.current = false
     }
 
-    // An error that shows up after the user edited the field (touched), or that is still there
-    // when they press submit, even if it is the very same message as before.
-    const shouldShake = !!error && ((hasErrorChanged && isTouched) || hasSubmitBeenAttempted)
+    // An error the user can now see (it appeared, changed, or was revealed on blur), or one still
+    // there when they press submit, even if it is the very same message as before.
+    const shouldShake = !!error && (hasErrorChanged || hasSubmitBeenAttempted)
     if (!shouldShake || !isEnabled) {
       return
     }

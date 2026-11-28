@@ -6,7 +6,7 @@ import Formulaik from './Formulaik.js'
 // A text field the way real component libraries write them: it keeps what it shows in its own
 // state and reports every keystroke through onValueChanged. `params.debounce` stands for a
 // component that asks the engine to delay its commits (the old per-input `inputDelay`).
-const TextInput = ({ value, onValueChanged, item }) => {
+const TextInput = ({ value, onValueChanged, item, error }) => {
   const [shown, setShown] = useState(value || '')
   useEffect(() => {
     setShown(value || '')
@@ -15,6 +15,7 @@ const TextInput = ({ value, onValueChanged, item }) => {
   return (
     <input
       data-testid={item.id}
+      data-error={error || ''}
       value={shown}
       onChange={(e) => {
         setShown(e.target.value)
@@ -615,5 +616,94 @@ describe('shake on error', () => {
     await settle()
 
     expect(screen.getByTestId('title')).toBeTruthy()
+  })
+})
+
+describe('errors wait until the user leaves the field', () => {
+  const required = [{ kind: 'required', value: true, message: 'Required' }]
+  const email = [{ kind: 'min', value: 5, message: 'Too short' }]
+  const errorOf = (id) => screen.getByTestId(id).getAttribute('data-error')
+  let animate
+
+  beforeEach(() => {
+    animate = jest.fn(() => ({ playState: 'finished' }))
+    HTMLElement.prototype.animate = animate
+  })
+
+  afterEach(() => {
+    delete HTMLElement.prototype.animate
+  })
+
+  const typeWithFocus = (id, value) => {
+    const input = screen.getByTestId(id)
+    if (document.activeElement !== input) input.focus()
+    type(id, value)
+  }
+
+  test('typing in the field shows no error, nor shakes it, until it loses focus', async () => {
+    renderForm({ inputs: [text('title', { validations: email })] })
+    typeWithFocus('title', 'a')
+    await settle()
+    expect(errorOf('title')).toBe('')
+    expect(animate).not.toHaveBeenCalled()
+
+    fireEvent.blur(screen.getByTestId('title'))
+    await settle()
+    expect(errorOf('title')).toBe('Too short')
+    expect(animate).toHaveBeenCalledTimes(1)
+  })
+
+  test('with a debounce, the delayed commit does not touch a field being typed in', async () => {
+    renderForm({ inputs: [text('title', { debounce: 200, validations: email })] })
+    typeWithFocus('title', 'a')
+    act(() => {
+      jest.advanceTimersByTime(200)
+    })
+    await settle()
+
+    expect(errorOf('title')).toBe('')
+  })
+
+  test('once touched, the error is live: gone when valid, back when invalid again', async () => {
+    renderForm({ inputs: [text('title', { validations: email })] })
+    typeWithFocus('title', 'a')
+    fireEvent.blur(screen.getByTestId('title'))
+    await settle()
+    expect(errorOf('title')).toBe('Too short')
+
+    typeWithFocus('title', 'abcdef')
+    await settle()
+    expect(errorOf('title')).toBe('')
+
+    typeWithFocus('title', 'ab')
+    await settle()
+    expect(errorOf('title')).toBe('Too short')
+  })
+
+  test('leaving an untouched empty required field reveals its error', async () => {
+    renderForm({ inputs: [text('title', { validations: required })] })
+    screen.getByTestId('title').focus()
+    fireEvent.blur(screen.getByTestId('title'))
+    await settle()
+
+    expect(errorOf('title')).toBe('Required')
+  })
+
+  test('a value committed while focus is elsewhere touches the field at once', async () => {
+    renderForm({ inputs: [text('title', { validations: email })] })
+    type('title', 'a')
+    await settle()
+
+    expect(errorOf('title')).toBe('Too short')
+  })
+
+  test('a submit reveals the errors of fields that were never touched', async () => {
+    renderForm({ inputs: [text('title', { validations: required }), submit], onSubmit: jest.fn() })
+    expect(errorOf('title')).toBe('')
+    fireEvent.click(screen.getByTestId('submit'))
+    await settle()
+
+    expect(errorOf('title')).toBe('Required')
+    expect(animate).toHaveBeenCalledTimes(1)
   })
 })

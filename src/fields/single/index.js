@@ -30,6 +30,14 @@ export default (props) => {
     fallbackIdRef.current = `formulaik-field-${generatedFieldId}`
   }
 
+  const elementRef = useRef(null)
+
+  // Whether the user is typing in this field right now: focus is inside it.
+  const isFocusInside = () =>
+    typeof document !== 'undefined' &&
+    !!elementRef.current &&
+    elementRef.current.contains(document.activeElement)
+
   const commit = (value, params) => {
     const {
       resetItems = false
@@ -39,8 +47,16 @@ export default (props) => {
     props._onValueChanged && props._onValueChanged({ id, value })
 
     !resetItems && setFieldValue(id, value, true)
-    !resetItems && setFieldTouched(id, true, false)
+    // A field is touched once the user leaves it (see onBlur) or submits. A value committed while
+    // they are still typing in it does not touch it, so its error stays hidden until they are done.
+    // A commit made with focus elsewhere (a picker, a switch, code) is a finished choice: touched.
+    !resetItems && !isFocusInside() && setFieldTouched(id, true, false)
   }
+
+  // Errors are shown once the field is touched or a submit was attempted (Formik only touches the
+  // fields that have an initial value when it submits).
+  const isErrorVisible = !!(props.touched && id && props.touched[id]) || (props.submitCount || 0) > 0
+  const visibleError = isErrorVisible && props.errors && id ? props.errors[id] : undefined
 
   // The field is going away. When the whole form is closing, Formik's state goes with it, so only
   // the consumer is told; when just this field goes (a hidden one), the form takes the value too.
@@ -66,11 +82,9 @@ export default (props) => {
     registerPendingInput: props.registerPendingInput
   })
 
-  const elementRef = useRef(null)
   useShakeOnError({
     elementRef,
-    error: props.errors && id ? props.errors[id] : undefined,
-    isTouched: !!(props.touched && id && props.touched[id]),
+    error: visibleError,
     submitCount: props.submitCount || 0,
     isSubmitting: !!props.isSubmitting,
     isEnabled: resolveShouldShakeOnError({
@@ -85,7 +99,12 @@ export default (props) => {
     if (next && e.currentTarget.contains(next)) {
       return
     }
+    // A value flushed here was validated as it was set; without one, validate on leaving.
+    const hasPendingValue = !!pending.pendingRef.current
     pending.flush()
+    if (id) {
+      props.setFieldTouched(id, true, !hasPendingValue)
+    }
   }
 
   if (!Component) {
@@ -134,7 +153,7 @@ export default (props) => {
               disabled={disabled}
               readOnly={readOnly}
               value={value}
-              error={props.errors[id]}
+              error={visibleError}
               field={field}
               form={form}
               onValueChanged={onValueChanged} />
