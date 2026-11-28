@@ -11,11 +11,21 @@ export const resolveDebounce = ({ item, component, form }) => {
   return typeof debounce === 'number' && debounce > 0 ? debounce : 0
 }
 
+// Whether a field commits what it still holds when it goes away: the input definition's
+// `shouldCommitOnUnmount`, else what the component asked for when it reported the value, else the
+// form's. Off unless one of them says true, so a form that closes to discard saves nothing.
+export const resolveShouldCommitOnUnmount = ({ item, component, form }) => {
+  const shouldCommitOnUnmount = [item, component, form].find((d) => d !== undefined && d !== null)
+  return shouldCommitOnUnmount === true
+}
+
 // Holds a value a field has shown but not yet handed to the form. While something is pending it
 // is registered with the form, so a submit flushes it first.
-export default ({ commit, registerPendingInput }) => {
+export default ({ commit, commitOnUnmount, registerPendingInput }) => {
   const commitRef = useRef(commit)
   commitRef.current = commit
+  const commitOnUnmountRef = useRef(commitOnUnmount)
+  commitOnUnmountRef.current = commitOnUnmount
   const registerRef = useRef(registerPendingInput)
   registerRef.current = registerPendingInput
 
@@ -45,16 +55,23 @@ export default ({ commit, registerPendingInput }) => {
   }
   const flush = () => flushRef.current()
 
-  // A field that goes away drops what it hadn't handed over, as the per-input debounces did.
-  useEffect(() => clear, [])
+  // A field that goes away drops what it hadn't handed over, as the per-input debounces did, unless
+  // it asked to commit on unmount: then the value is handed over once, synchronously, here.
+  useEffect(() => () => {
+    const pending = pendingRef.current
+    clear()
+    if (pending && pending.shouldCommitOnUnmount) {
+      commitOnUnmountRef.current(pending.value, pending.params)
+    }
+  }, [])
 
-  const change = (value, params, debounce) => {
+  const change = (value, params, debounce, shouldCommitOnUnmount = false) => {
     if (!debounce) {
       clear()
       commitRef.current(value, params)
       return
     }
-    pendingRef.current = { value, params }
+    pendingRef.current = { value, params, shouldCommitOnUnmount }
     if (timerRef.current) {
       clearTimeout(timerRef.current)
       timerRef.current = null

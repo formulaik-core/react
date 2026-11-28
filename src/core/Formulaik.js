@@ -146,6 +146,16 @@ export default (props) => {
     await nextCommit()
   }
 
+  // Set when the whole form is being removed. React runs every layout-effect cleanup of a removed
+  // tree before any passive one, so a field's unmount cleanup can read it.
+  const isFormClosingRef = useRef(false)
+  useIsomorphicLayoutEffect(() => {
+    isFormClosingRef.current = false
+    return () => {
+      isFormClosingRef.current = true
+    }
+  }, [])
+
   const formikRef = useRef(null)
   const submitInFlightRef = useRef(null)
 
@@ -191,7 +201,7 @@ export default (props) => {
 
   const onValuesChanged = (values, params) => {
     valuesRef.current = values
-    props.onValuesChanged && props.onValuesChanged(values, params)
+    return props.onValuesChanged && props.onValuesChanged(values, params)
   }
 
   const onSubmit = async (values, actions) => {
@@ -227,7 +237,7 @@ export default (props) => {
       ...valuesRef.current,
     }
     values[id] = value
-    onValuesChanged(values, params)
+    return onValuesChanged(values, params)
   }
 
   return <React.Fragment>
@@ -243,7 +253,8 @@ export default (props) => {
           ...formikProps,
           submitForm,
           handleSubmit,
-          validateForm
+          validateForm,
+          commitPendingInputs: flushPendingInputs
         }
         return <React.Fragment>
           <FormPropsReporter
@@ -256,6 +267,7 @@ export default (props) => {
           handleSubmit,
           validateForm,
           registerPendingInput,
+          isFormClosingRef,
           initialValues,
           validationSchema,
           onValuesChanged,

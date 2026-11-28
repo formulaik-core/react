@@ -4,7 +4,7 @@ import componentResolver from '../componentResolver'
 import LabelRenderer from '../chunks/label'
 import PlatformContainer from '../../platform/container/index.js'
 import CaptionRenderer from '../chunks/caption'
-import usePendingValue, { resolveDebounce } from './usePendingValue.js'
+import usePendingValue, { resolveDebounce, resolveShouldCommitOnUnmount } from './usePendingValue.js'
 
 let generatedFieldId = 0
 
@@ -41,8 +41,27 @@ export default (props) => {
     !resetItems && setFieldTouched(id, true, false)
   }
 
+  // The field is going away. When the whole form is closing, Formik's state goes with it, so only
+  // the consumer is told; when just this field goes (a hidden one), the form takes the value too.
+  // The consumer's callback is often async: never awaited, and a failure only warns.
+  const commitOnUnmount = (value, params) => {
+    if (!props.isFormClosingRef || !props.isFormClosingRef.current) {
+      commit(value, params)
+      return
+    }
+    try {
+      const result = props._onValueChanged && props._onValueChanged({ id: props.item.id, value })
+      if (result && typeof result.catch === 'function') {
+        result.catch((e) => console.warn('Warning: onValuesChanged failed while committing on unmount', e))
+      }
+    } catch (e) {
+      console.warn('Warning: onValuesChanged failed while committing on unmount', e)
+    }
+  }
+
   const pending = usePendingValue({
     commit,
+    commitOnUnmount,
     registerPendingInput: props.registerPendingInput
   })
 
@@ -77,11 +96,15 @@ export default (props) => {
             if (!props.item.id) {
               return
             }
-            const { debounce, ...rest } = params ? params : {}
+            const { debounce, shouldCommitOnUnmount, ...rest } = params ? params : {}
             pending.change(value, params ? rest : params, resolveDebounce({
               item: props.item.debounce,
               component: debounce,
               form: props.debounce
+            }), resolveShouldCommitOnUnmount({
+              item: props.item.shouldCommitOnUnmount,
+              component: shouldCommitOnUnmount,
+              form: props.shouldCommitOnUnmount
             }))
           }
 

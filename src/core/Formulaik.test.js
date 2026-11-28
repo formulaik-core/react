@@ -11,14 +11,17 @@ const TextInput = ({ value, onValueChanged, item }) => {
   useEffect(() => {
     setShown(value || '')
   }, [value])
-  const { debounce } = item.params || {}
+  const { debounce, shouldCommitOnUnmount } = item.params || {}
   return (
     <input
       data-testid={item.id}
       value={shown}
       onChange={(e) => {
         setShown(e.target.value)
-        onValueChanged(e.target.value, debounce !== undefined ? { debounce } : undefined)
+        const params = {}
+        if (debounce !== undefined) params.debounce = debounce
+        if (shouldCommitOnUnmount !== undefined) params.shouldCommitOnUnmount = shouldCommitOnUnmount
+        onValueChanged(e.target.value, Object.keys(params).length ? params : undefined)
       }}
     />
   )
@@ -313,5 +316,204 @@ describe('submit waits for pending input', () => {
     await settle()
 
     expect(await promise).toEqual({})
+  })
+})
+
+describe('commit on unmount', () => {
+  const asked = { debounce: 1000, shouldCommitOnUnmount: true }
+
+  test('an opted-in field commits its pending value once when the form unmounts', () => {
+    const onValuesChanged = jest.fn()
+    const { unmount } = renderForm({
+      inputs: [text('title', asked), text('other')],
+      values: { other: 'x' },
+      onValuesChanged,
+    })
+    type('title', 'Hello')
+    expect(onValuesChanged).not.toHaveBeenCalled()
+    unmount()
+
+    expect(onValuesChanged).toHaveBeenCalledTimes(1)
+    expect(lastValues(onValuesChanged)).toEqual({ other: 'x', title: 'Hello' })
+    act(() => {
+      jest.advanceTimersByTime(5000)
+    })
+    expect(onValuesChanged).toHaveBeenCalledTimes(1)
+  })
+
+  test('the option can come from the component, the definition or the form; the definition wins', () => {
+    const fromComponent = jest.fn()
+    renderForm({
+      inputs: [text('title', { params: asked })],
+      onValuesChanged: fromComponent,
+    }).unmount()
+    // not typed: nothing pending, nothing committed
+    expect(fromComponent).not.toHaveBeenCalled()
+
+    const byComponent = jest.fn()
+    const a = renderForm({ inputs: [text('title', { params: asked })], onValuesChanged: byComponent })
+    type('title', 'A')
+    a.unmount()
+    expect(lastValues(byComponent)).toEqual({ title: 'A' })
+
+    const byDefinition = jest.fn()
+    const b = renderForm({
+      inputs: [text('title', { debounce: 1000, shouldCommitOnUnmount: true })],
+      onValuesChanged: byDefinition,
+    })
+    type('title', 'B')
+    b.unmount()
+    expect(lastValues(byDefinition)).toEqual({ title: 'B' })
+
+    const byForm = jest.fn()
+    const c = renderForm({
+      inputs: [text('title')],
+      debounce: 1000,
+      shouldCommitOnUnmount: true,
+      onValuesChanged: byForm,
+    })
+    type('title', 'C')
+    c.unmount()
+    expect(lastValues(byForm)).toEqual({ title: 'C' })
+
+    const overridden = jest.fn()
+    const d = renderForm({
+      inputs: [text('title', { debounce: 1000, shouldCommitOnUnmount: false, params: asked })],
+      onValuesChanged: overridden,
+    })
+    type('title', 'D')
+    d.unmount()
+    expect(overridden).not.toHaveBeenCalled()
+  })
+
+  test('not opted in, the pending value is still dropped', () => {
+    const onValuesChanged = jest.fn()
+    const { unmount } = renderForm({ inputs: [text('title', { debounce: 300 })], onValuesChanged })
+    type('title', 'Hello')
+    unmount()
+
+    expect(onValuesChanged).not.toHaveBeenCalled()
+  })
+
+  test('nothing pending, nothing committed', () => {
+    const onValuesChanged = jest.fn()
+    const { unmount } = renderForm({ inputs: [text('title', asked)], onValuesChanged })
+    type('title', 'Hello')
+    fireEvent.blur(screen.getByTestId('title'))
+    expect(onValuesChanged).toHaveBeenCalledTimes(1)
+    unmount()
+
+    expect(onValuesChanged).toHaveBeenCalledTimes(1)
+  })
+
+  test("'blur' mode, opted in, commits on unmount", () => {
+    const onValuesChanged = jest.fn()
+    const { unmount } = renderForm({
+      inputs: [text('title', { debounce: 'blur', shouldCommitOnUnmount: true })],
+      onValuesChanged,
+    })
+    type('title', 'Hello')
+    unmount()
+
+    expect(lastValues(onValuesChanged)).toEqual({ title: 'Hello' })
+  })
+
+  test('only the field goes away: the form takes the value and a later submit sends it', async () => {
+    const onSubmit = jest.fn()
+    const onValuesChanged = jest.fn()
+    const Wrapper = () => {
+      const [isShown, setIsShown] = useState(true)
+      return (
+        <>
+          <button data-testid='hide' onClick={() => setIsShown(false)} />
+          <Formulaik
+            hideBrand
+            components={[library]}
+            values={{}}
+            inputs={[submit, ...(isShown ? [text('title', asked)] : [])]}
+            onValuesChanged={onValuesChanged}
+            onSubmit={onSubmit}
+          />
+        </>
+      )
+    }
+    render(<Wrapper />)
+    type('title', 'Hello')
+    fireEvent.click(screen.getByTestId('hide'))
+    expect(lastValues(onValuesChanged)).toEqual({ title: 'Hello' })
+    fireEvent.click(screen.getByTestId('submit'))
+    await settle()
+
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(onSubmit.mock.calls[0][0]).toEqual({ title: 'Hello' })
+  })
+
+  test('a submit in flight when the form unmounts commits once', async () => {
+    const onValuesChanged = jest.fn()
+    const { unmount } = renderForm({
+      inputs: [text('title', asked), submit],
+      onValuesChanged,
+      onSubmit: jest.fn(),
+    })
+    type('title', 'Hello')
+    fireEvent.click(screen.getByTestId('submit'))
+    unmount()
+    await settle()
+
+    expect(onValuesChanged).toHaveBeenCalledTimes(1)
+  })
+
+  test('unmounting logs no React warning', () => {
+    const errors = jest.spyOn(console, 'error').mockImplementation(() => { })
+    const { unmount } = renderForm({ inputs: [text('title', asked)], onValuesChanged: jest.fn() })
+    type('title', 'Hello')
+    unmount()
+    const calls = errors.mock.calls.slice()
+    errors.mockRestore()
+
+    expect(calls).toEqual([])
+  })
+
+  test('a consumer that throws or rejects does not break the unmount', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => { })
+    const throwing = renderForm({
+      inputs: [text('title', asked)],
+      onValuesChanged: () => {
+        throw new Error('boom')
+      },
+    })
+    type('title', 'Hello')
+    expect(() => throwing.unmount()).not.toThrow()
+    expect(warn).toHaveBeenCalledTimes(1)
+
+    const rejecting = renderForm({
+      inputs: [text('title', asked)],
+      onValuesChanged: () => Promise.reject(new Error('nope')),
+    })
+    type('title', 'Hello')
+    expect(() => rejecting.unmount()).not.toThrow()
+    await settle()
+    expect(warn).toHaveBeenCalledTimes(2)
+    warn.mockRestore()
+  })
+
+  test('commitPendingInputs hands pending values over without submitting', async () => {
+    const onValuesChanged = jest.fn()
+    const onSubmit = jest.fn()
+    const onFormPropsChanged = jest.fn()
+    renderForm({
+      inputs: [text('title', { debounce: 1000 })],
+      onValuesChanged,
+      onSubmit,
+      onFormPropsChanged,
+    })
+    type('title', 'Hello')
+    await act(async () => {
+      lastValues(onFormPropsChanged).commitPendingInputs()
+    })
+    await settle()
+
+    expect(lastValues(onValuesChanged)).toEqual({ title: 'Hello' })
+    expect(onSubmit).not.toHaveBeenCalled()
   })
 })
