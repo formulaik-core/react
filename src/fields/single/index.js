@@ -4,6 +4,7 @@ import componentResolver from '../componentResolver'
 import LabelRenderer from '../chunks/label'
 import PlatformContainer from '../../platform/container/index.js'
 import CaptionRenderer from '../chunks/caption'
+import useShakeOnError, { resolveShouldShakeOnError } from './useShakeOnError.js'
 import usePendingValue, { resolveDebounce, resolveShouldCommitOnUnmount } from './usePendingValue.js'
 
 let generatedFieldId = 0
@@ -65,6 +66,19 @@ export default (props) => {
     registerPendingInput: props.registerPendingInput
   })
 
+  const elementRef = useRef(null)
+  useShakeOnError({
+    elementRef,
+    error: props.errors && id ? props.errors[id] : undefined,
+    isTouched: !!(props.touched && id && props.touched[id]),
+    submitCount: props.submitCount || 0,
+    isSubmitting: !!props.isSubmitting,
+    isEnabled: resolveShouldShakeOnError({
+      item: props.item.shouldShakeOnError,
+      form: props.shouldShakeOnError
+    })
+  })
+
   // Focus leaving the field (not just moving inside it) hands a pending value over at once.
   const onBlur = (e) => {
     const next = e.relatedTarget
@@ -114,7 +128,7 @@ export default (props) => {
           const value = pending.pendingRef.current
             ? pending.pendingRef.current.value
             : props.values[id]
-          return <div key={_id} onBlur={onBlur}>
+          return <div key={_id} ref={elementRef} onBlur={onBlur}>
             <Component
               {...props}
               disabled={disabled}

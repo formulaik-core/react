@@ -517,3 +517,103 @@ describe('commit on unmount', () => {
     expect(onSubmit).not.toHaveBeenCalled()
   })
 })
+
+describe('shake on error', () => {
+  const required = [{ kind: 'required', value: true, message: 'Required' }]
+  let animate
+
+  beforeEach(() => {
+    animate = jest.fn(() => ({ playState: 'finished' }))
+    HTMLElement.prototype.animate = animate
+  })
+
+  afterEach(() => {
+    delete HTMLElement.prototype.animate
+    delete window.matchMedia
+  })
+
+  const fieldWithError = (extra = {}) => text('title', { validations: required, ...extra })
+
+  test('shakes once when an error appears after the user edited the field', async () => {
+    renderForm({ inputs: [fieldWithError()], values: { title: 'a' } })
+    type('title', '')
+    await settle()
+
+    expect(animate).toHaveBeenCalledTimes(1)
+    expect(animate.mock.calls[0][1].duration).toBeGreaterThan(0)
+  })
+
+  test('does not shake on mount, nor when the error stays the same', async () => {
+    renderForm({ inputs: [fieldWithError()], values: { title: 'a' } })
+    await settle()
+    expect(animate).not.toHaveBeenCalled()
+
+    type('title', '')
+    await settle()
+    expect(animate).toHaveBeenCalledTimes(1)
+  })
+
+  test('shakes on every submit that leaves the error in place', async () => {
+    renderForm({ inputs: [fieldWithError(), submit], onSubmit: jest.fn() })
+    fireEvent.click(screen.getByTestId('submit'))
+    await settle()
+    expect(animate).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByTestId('submit'))
+    await settle()
+    expect(animate).toHaveBeenCalledTimes(2)
+  })
+
+  test('does not shake a valid field on submit', async () => {
+    renderForm({ inputs: [fieldWithError(), submit], values: { title: 'ok' }, onSubmit: jest.fn() })
+    fireEvent.click(screen.getByTestId('submit'))
+    await settle()
+
+    expect(animate).not.toHaveBeenCalled()
+  })
+
+  test('a shake already playing is not restarted', async () => {
+    animate.mockImplementation(() => ({ playState: 'running' }))
+    renderForm({ inputs: [fieldWithError(), submit], onSubmit: jest.fn() })
+    fireEvent.click(screen.getByTestId('submit'))
+    await settle()
+    fireEvent.click(screen.getByTestId('submit'))
+    await settle()
+
+    expect(animate).toHaveBeenCalledTimes(1)
+  })
+
+  test('can be switched off by the input or by the form', async () => {
+    renderForm({ inputs: [fieldWithError({ shouldShakeOnError: false }), submit], onSubmit: jest.fn() })
+    fireEvent.click(screen.getByTestId('submit'))
+    await settle()
+    expect(animate).not.toHaveBeenCalled()
+
+    const byForm = renderForm({
+      inputs: [fieldWithError(), submit],
+      shouldShakeOnError: false,
+      onSubmit: jest.fn(),
+    })
+    fireEvent.click(byForm.getAllByTestId('submit')[1])
+    await settle()
+    expect(animate).not.toHaveBeenCalled()
+  })
+
+  test('does nothing when the user prefers reduced motion', async () => {
+    window.matchMedia = jest.fn(() => ({ matches: true }))
+    renderForm({ inputs: [fieldWithError(), submit], onSubmit: jest.fn() })
+    fireEvent.click(screen.getByTestId('submit'))
+    await settle()
+
+    expect(animate).not.toHaveBeenCalled()
+  })
+
+  test('does nothing where the Web Animations API is missing', async () => {
+    delete HTMLElement.prototype.animate
+    renderForm({ inputs: [fieldWithError(), submit], onSubmit: jest.fn() })
+    fireEvent.click(screen.getByTestId('submit'))
+    await settle()
+
+    expect(screen.getByTestId('title')).toBeTruthy()
+  })
+})
